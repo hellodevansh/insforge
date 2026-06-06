@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Whose Turn",
+    "slug": "whose-turn",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.summon.whoseturn"
+    },
+    "android": {
+      "package": "ai.summon.whoseturn"
+    }
+  }
+}

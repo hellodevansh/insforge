@@ -8,6 +8,7 @@ coverage
 .summon
 generated/*
 !generated/.gitkeep
+!generated/whose-turn
 *.log
 .DS_Store
 

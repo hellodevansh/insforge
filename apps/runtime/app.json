@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Summon Runtime",
+    "slug": "summon-runtime",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.summon.runtime"
+    },
+    "android": {
+      "package": "ai.summon.runtime"
+    }
+  }
+}

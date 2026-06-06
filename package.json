@@ -1,0 +1,28 @@
+{
+  "name": "summon",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "dependencies": {
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @summon/studio",
+    "dev:runtime": "npm run start -w @summon/runtime",
+    "build": "npm run build -w @summon/studio",
+    "typecheck": "npm run typecheck -w @summon/contracts && npm run typecheck -w @summon/studio && npm run typecheck -w @summon/runtime",
+    "test": "npm run test -w @summon/contracts",
+    "memoir:init": "mkdir -p .summon && \"$HOME/.local/bin/memoir\" new .summon/memoir"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
+  }
+}

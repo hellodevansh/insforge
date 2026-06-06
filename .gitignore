@@ -1,0 +1,27 @@
+node_modules
+.next
+.expo
+dist
+coverage
+.env
+.env.local
+.summon
+generated/*
+!generated/.gitkeep
+*.log
+.DS_Store
+
+# InsForge & AI agent skills
+.insforge
+.agent
+.agents
+.augment
+.claude
+.cline
+.github/copilot*
+.kilocode
+.qoder
+.qwen
+.roo
+.trae
+.windsurf

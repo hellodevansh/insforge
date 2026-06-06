@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "Dinner Turn",
+    "slug": "dinner-turn",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#080A0F",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.summon.dinnerturn"
+    },
+    "android": {
+      "package": "ai.summon.dinnerturn"
+    }
+  }
+}

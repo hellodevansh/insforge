@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Our Friend Group Of",
+    "slug": "our-friend-group-of",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.summon.ourfriendgroupof"
+    },
+    "android": {
+      "package": "ai.summon.ourfriendgroupof"
+    }
+  }
+}

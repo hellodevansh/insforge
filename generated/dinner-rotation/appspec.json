@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "metadata": {
+    "name": "Our Friend Group Of",
+    "tagline": "A focused mobile experience for our friend group of six keeps losing track of who chose dinner. record who picked last and show whose turn i",
+    "emojiIcon": "\u26a1"
+  },
+  "theme": {
+    "mode": "light",
+    "primary": "#126BFF",
+    "accent": "#FF5C8A",
+    "background": "#F3F5FA",
+    "surface": "#FFFFFF",
+    "text": "#101424",
+    "radius": "soft"
+  },
+  "collections": [
+    {
+      "id": "items",
+      "label": "Moments",
+      "fields": [
+        {
+          "id": "title",
+          "label": "Moment",
+          "type": "text",
+          "placeholder": "Add a moment",
+          "required": true
+        },
+        {
+          "id": "note",
+          "label": "Details",
+          "type": "text",
+          "placeholder": "What makes this matter?",
+          "required": false
+        },
+        {
+          "id": "score",
+          "label": "Impact",
+          "type": "number",
+          "required": true
+        },
+        {
+          "id": "done",
+          "label": "Complete",
+          "type": "boolean",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "navigation": {
+    "type": "tabs",
+    "initialScreenId": "home",
+    "tabs": [
+      {
+        "screenId": "home",
+        "label": "Now",
+        "icon": "\u26a1"
+      },
+      {
+        "screenId": "create",
+        "label": "Create",
+        "icon": "\uff0b"
+      },
+      {
+        "screenId": "pulse",
+        "label": "Pulse",
+        "icon": "\u2197"
+      }
+    ]
+  },
+  "screens": [
+    {
+      "id": "home",
+      "title": "Our Friend Group Of",
+      "components": [
+        {
+          "id": "hero",
+          "type": "hero",
+          "title": "A focused mobile experience for our friend group of six keeps losing track of who chose dinner. record who picked last\u2026",
+          "body": "Built for People who need this in the moment.",
+          "emoji": "\u26a1"
+        },
+        {
+          "id": "stat",
+          "type": "stat",
+          "title": "Active moments",
+          "value": "{{collections.items.count}}"
+        },
+        {
+          "id": "list",
+          "type": "recordList",
+          "title": "What needs attention",
+          "collection": "items",
+          "emptyText": "Your first moment is waiting."
+        }
+      ]
+    },
+    {
+      "id": "create",
+      "title": "Create a moment",
+      "components": [
+        {
+          "id": "context",
+          "type": "text",
+          "title": "Make something happen",
+          "body": "It should feel effortless and shared so our group of six instantly sees whose turn it is to pick dinner. Optimize for collaboration across the whole friend group"
+        },
+        {
+          "id": "form",
+          "type": "form",
+          "collection": "items",
+          "actionId": "createItem",
+          "fields": [
+            "title",
+            "note",
+            "score"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pulse",
+      "title": "Live pulse",
+      "components": [
+        {
+          "id": "progress",
+          "type": "progress",
+          "title": "Momentum",
+          "value": 64
+        },
+        {
+          "id": "chart",
+          "type": "barChart",
+          "title": "Impact building",
+          "collection": "items"
+        },
+        {
+          "id": "timeline",
+          "type": "timeline",
+          "title": "Recent activity",
+          "collection": "items",
+          "emptyText": "Activity will appear here."
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "createItem",
+      "type": "createRecord",
+      "label": "Create moment",
+      "collection": "items"
+    },
+    {
+      "id": "toggleItem",
+      "type": "toggleField",
+      "label": "Mark complete",
+      "collection": "items",
+      "field": "done"
+    }
+  ],
+  "seedData": {
+    "items": [
+      {
+        "id": "spark",
+        "title": "First moment",
+        "note": "Open the app",
+        "score": 8,
+        "done": false
+      },
+      {
+        "id": "signal",
+        "title": "Make it visible",
+        "note": "See the most important state",
+        "score": 5,
+        "done": false
+      }
+    ]
+  },
+  "demoSteps": [
+    {
+      "label": "See the app understand the moment",
+      "screenId": "home"
+    },
+    {
+      "label": "Create a moment",
+      "screenId": "create",
+      "actionId": "createItem"
+    },
+    {
+      "label": "Watch the live pulse respond",
+      "screenId": "pulse"
+    }
+  ]
+}

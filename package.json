@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "generated/*"
   ],
   "dependencies": {
     "react": "19.2.7",
@@ -14,8 +15,9 @@
     "dev": "npm run dev -w @summon/studio",
     "dev:runtime": "npm run start -w @summon/runtime",
     "build": "npm run build -w @summon/studio",
-    "typecheck": "npm run typecheck -w @summon/contracts && npm run typecheck -w @summon/studio && npm run typecheck -w @summon/runtime",
-    "test": "npm run test -w @summon/contracts",
+    "typecheck": "npm run typecheck -w @summon/contracts && npm run typecheck -w @summon/studio && npm run typecheck -w @summon/runtime && npm run typecheck -w @summon/dinner-dibs",
+    "test": "npm run test -w @summon/contracts && npm run test -w @summon/dinner-dibs",
+    "export:dinner-dibs": "npm run start -w @summon/dinner-dibs",
     "memoir:init": "mkdir -p .summon && \"$HOME/.local/bin/memoir\" new .summon/memoir"
   },
   "engines": {

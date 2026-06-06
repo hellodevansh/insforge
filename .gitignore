@@ -8,6 +8,7 @@ coverage
 .summon
 generated/*
 !generated/.gitkeep
+!generated/dinner-dibs/
 *.log
 .DS_Store
 

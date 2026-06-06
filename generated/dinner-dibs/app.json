@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Dinner Dibs",
+    "slug": "dinner-dibs",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.summon.dinnerdibs"
+    },
+    "android": {
+      "package": "ai.summon.dinnerdibs"
+    }
+  }
+}

@@ -1,67 +1,225 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { AppSpec } from "@summon/contracts";
-import { PhonePreview } from "@/components/PhonePreview";
-import { LimrunPhone } from "@/components/LimrunPhone";
-import type { AppRecord, SummonApp } from "@/lib/types";
+import type { AppSpec, ExtractedMemory } from "@summon/contracts";
+import { BuildingScreen } from "@/components/BuildingScreen";
+import { DiscoveryView } from "@/components/DiscoveryView";
+import { LandingView } from "@/components/LandingView";
+import { ReadyStage } from "@/components/ReadyStage";
+import { StudioBackdrop } from "@/components/StudioBackdrop";
+import { StudioHeader } from "@/components/StudioHeader";
+import { examplePrompts, pickSessionExamples, type ExamplePrompt } from "@/lib/example-prompts";
+import { discoveryProgress } from "@/lib/discovery";
+import { applyStudioTheme, DEFAULT_STUDIO_THEME, pickSessionStudioTheme, type StudioTheme } from "@/lib/studio-atmosphere";
+import type { AppRecord, DevinExport, SummonApp } from "@/lib/types";
 
-const examples = [
-  "Turn roommate chores into multiplayer boss battles",
-  "Make an app where plants complain about their owners",
-  "Help this room find the most valuable person to meet"
-];
+type StudioPhase = "landing" | "discovery" | "summoning" | "ready";
+
+type DevinProgress = {
+  sessionId: string;
+  sessionUrl?: string;
+  status: string;
+  pullRequestUrl?: string;
+  structuredOutput?: Record<string, unknown>;
+  steps?: Array<{ label: string; state: "done" | "active" | "pending" }>;
+};
 
 export default function Home() {
+  const [theme, setTheme] = useState<StudioTheme>(DEFAULT_STUDIO_THEME);
   const [prompt, setPrompt] = useState("");
-  const [answers, setAnswers] = useState("");
+  const [answer, setAnswer] = useState("");
   const [refinement, setRefinement] = useState("");
   const [app, setApp] = useState<SummonApp>();
+  const [sessionActive, setSessionActive] = useState(false);
+  const [pendingTitle, setPendingTitle] = useState("");
+  const [globalMemories, setGlobalMemories] = useState<ExtractedMemory[]>([]);
+  const [devinProgress, setDevinProgress] = useState<DevinProgress>();
   const [busy, setBusy] = useState(false);
+  const [summoning, setSummoning] = useState(false);
   const [error, setError] = useState("");
   const [showLimrun, setShowLimrun] = useState(false);
+  const [sessionExamples, setSessionExamples] = useState<ExamplePrompt[]>(examplePrompts.slice(0, 6));
+
+  useEffect(() => {
+    const sessionTheme = pickSessionStudioTheme();
+    setTheme(sessionTheme);
+    applyStudioTheme(sessionTheme);
+    setSessionExamples(pickSessionExamples(sessionTheme.id));
+  }, []);
 
   const activeSpec = useMemo<AppSpec | undefined>(
     () => app?.versions.find((version) => version.version === app.activeVersion)?.spec,
     [app]
   );
 
+  const discoveryComplete = app?.discovery?.complete === true;
+  const interviewProgress = app?.discovery ? discoveryProgress(app.discovery) : undefined;
+  const isReady = app?.status === "ready";
+
+  const phase = useMemo<StudioPhase>(() => {
+    if (!sessionActive) return "landing";
+    if (summoning || app?.status === "building") return "summoning";
+    if (busy && !isReady) return "summoning";
+    if (
+      app?.status === "interviewing"
+      && !discoveryComplete
+      && ((app.questions?.length ?? 0) > 0 || Boolean(error))
+    ) {
+      return "discovery";
+    }
+    if (isReady && app && activeSpec) return "ready";
+    if (isReady && app) return "summoning";
+    if (sessionActive) return "summoning";
+    return "landing";
+  }, [sessionActive, summoning, app, discoveryComplete, isReady, busy, error, activeSpec]);
+
   useEffect(() => {
-    if (!app?.id || !busy) return;
+    if (!app?.id) return;
+    if (!summoning && app.status !== "building") return;
     const timer = setInterval(async () => {
       const response = await fetch(`/api/apps/${app.id}`, { cache: "no-store" });
-      if (response.ok) setApp(await response.json());
+      if (response.ok) {
+        const data = await response.json() as SummonApp & { globalMemories?: ExtractedMemory[] };
+        setApp(data);
+        if (data.globalMemories) setGlobalMemories(data.globalMemories);
+        if (data.status === "ready") {
+          setSummoning(false);
+          setBusy(false);
+          setError("");
+        }
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [app?.id, busy]);
+  }, [app?.id, app?.status, summoning]);
 
-  async function post(url: string, body: unknown) {
-    setBusy(true);
-    setError("");
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      setError(data.error ?? "Something interrupted the summon.");
-      setBusy(false);
-      return undefined;
+  useEffect(() => {
+    const sessionId = app?.devin?.sessionId;
+    if (!sessionId || sessionId.startsWith("demo-")) return;
+    let active = true;
+    async function poll() {
+      const response = await fetch(`/api/devin/${sessionId}`, { cache: "no-store" });
+      if (!response.ok || !active) return;
+      const progress = await response.json() as DevinProgress;
+      setDevinProgress(progress);
+      setApp((current) => current ? {
+        ...current,
+        devin: {
+          ...current.devin,
+          sessionId: progress.sessionId,
+          sessionUrl: progress.sessionUrl ?? current.devin?.sessionUrl,
+          status: progress.status,
+          pullRequestUrl: progress.pullRequestUrl ?? current.devin?.pullRequestUrl,
+          structuredOutput: progress.structuredOutput ?? current.devin?.structuredOutput
+        } satisfies DevinExport
+      } : current);
     }
-    setApp((current) => current ? { ...current, ...data } : data);
+    void poll();
+    const timer = setInterval(() => void poll(), 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [app?.devin?.sessionId]);
+
+  function finishRequest(data: SummonApp & { buildError?: string; error?: string; globalMemories?: ExtractedMemory[] }, ok: boolean) {
+    if (data?.id) {
+      if (data.globalMemories) setGlobalMemories(data.globalMemories);
+      setApp((current) => current ? { ...current, ...data } : data);
+    }
+    if (!ok || data.buildError) {
+      setError(data.buildError ?? data.error ?? "Something interrupted the summon.");
+      setSummoning(false);
+      setBusy(false);
+      return data?.id ? data : undefined;
+    }
+    if (data.status === "ready") {
+      setSummoning(false);
+      setError("");
+    } else if (data.status === "interviewing" && (data.questions?.length ?? 0) > 0) {
+      setSummoning(false);
+    }
     setBusy(false);
     return data;
   }
 
+  async function post(url: string, body: unknown) {
+    setBusy(true);
+    setSummoning(true);
+    setError("");
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 120_000);
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      let data: SummonApp & { buildError?: string; error?: string; globalMemories?: ExtractedMemory[] };
+      try {
+        data = await response.json();
+      } catch {
+        setError("Summon lost the response — try again.");
+        setSummoning(false);
+        setBusy(false);
+        return undefined;
+      }
+      return finishRequest(data, response.ok);
+    } catch (error) {
+      const timedOut = error instanceof DOMException && error.name === "AbortError";
+      setError(timedOut
+        ? "Summon timed out — try again or add a bit more detail."
+        : "Network error — is the studio still running?");
+      setSummoning(false);
+      setBusy(false);
+      return undefined;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  async function retrySummon() {
+    setError("");
+    if (app?.status === "interviewing" && !discoveryComplete) {
+      if (answer.trim()) await discover();
+      else if (app.questions.length) setSummoning(false);
+      return;
+    }
+    if (app?.status === "ready" && refinement.trim()) {
+      await refine();
+      return;
+    }
+    if (app?.id && app.discovery?.complete) {
+      setSummoning(true);
+      setBusy(true);
+      try {
+        const response = await fetch(`/api/apps/${app.id}/build`, { method: "POST" });
+        const data = await response.json();
+        finishRequest(data, response.ok);
+      } catch {
+        setError("Retry failed — check your connection.");
+        setSummoning(false);
+        setBusy(false);
+      }
+      return;
+    }
+    if (prompt.trim()) await begin();
+  }
+
+  function backToDiscovery() {
+    setSummoning(false);
+    setBusy(false);
+    setError("");
+  }
+
   async function begin() {
     if (!prompt.trim()) return;
+    setSessionActive(true);
+    setPendingTitle(prompt.trim().slice(0, 80));
     await post("/api/apps", { prompt });
   }
 
-  async function build() {
-    if (!app) return;
-    await post(`/api/apps/${app.id}/build`, { answers });
+  async function discover() {
+    if (!app || !answer.trim()) return;
+    await post(`/api/apps/${app.id}/discover`, { answer });
+    setAnswer("");
   }
 
   async function refine() {
@@ -75,8 +233,12 @@ export default function Home() {
     setBusy(true);
     const response = await fetch(`/api/apps/${app.id}/export`, { method: "POST" });
     const devin = await response.json();
-    if (response.ok) setApp((current) => current ? { ...current, devin } : current);
-    else setError(devin.error ?? "Unable to start Devin.");
+    if (response.ok) {
+      setApp((current) => current ? { ...current, devin } : current);
+      if (devin.sessionId) setDevinProgress({ ...devin, steps: [] });
+    } else {
+      setError(devin.error ?? "Unable to start Devin.");
+    }
     setBusy(false);
   }
 
@@ -84,102 +246,102 @@ export default function Home() {
     setApp((current) => current ? { ...current, records } : current);
   }
 
-  const isReady = app?.status === "ready";
+  function resetSession() {
+    setSessionActive(false);
+    setApp(undefined);
+    setPrompt("");
+    setAnswer("");
+    setRefinement("");
+    setSummoning(false);
+    setBusy(false);
+    setError("");
+    setPendingTitle("");
+    setShowLimrun(false);
+    sessionStorage.removeItem("summon-studio-theme");
+    const fresh = pickSessionStudioTheme();
+    setTheme(fresh);
+    applyStudioTheme(fresh);
+  }
+
+  const headerMode = phase === "summoning" ? "summoning" : phase === "ready" ? "live" : "idle";
+  const buildingSummary = app?.discovery?.summary ?? app?.discovery?.requirements?.coreJob ?? pendingTitle;
+  const buildingName = app?.name && app.name !== "Untitled idea" ? app.name : pendingTitle || "Your app";
 
   return (
     <main className="studio-shell">
-      <header className="topbar">
-        <div className="brand"><span>S</span><strong>Summon</strong><em>the app that contains every app</em></div>
-        <div className="top-status"><i /> native runtime ready</div>
-      </header>
+      <StudioBackdrop theme={theme} />
+      <StudioHeader
+        mode={headerMode}
+        themeName={theme.name}
+        showReset={sessionActive}
+        onReset={resetSession}
+      />
 
-      <section className="studio-grid">
-        <div className="conversation-panel">
-          <div className="eyebrow">DESCRIBE SOFTWARE. WATCH IT BECOME REAL.</div>
-          <h1>{app ? app.name : "What should I make?"}</h1>
-          {!app && <p className="lede">Ask for anything. Summon will understand the product, remember your taste, and create an interactive native app.</p>}
-
-          <div className="conversation">
-            {!app ? (
-              <>
-                <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Make an app that..." autoFocus />
-                <button className="summon-button" onClick={() => void begin()} disabled={busy || !prompt.trim()}>
-                  <span>{busy ? "Understanding..." : "Summon app"}</span><b>⌘ ↵</b>
-                </button>
-                <div className="example-list">
-                  {examples.map((example) => <button key={example} onClick={() => setPrompt(example)}>{example}</button>)}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="message user-message">{app.prompt}</div>
-                {app.status === "interviewing" && (
-                  <div className="interview-card">
-                    <span>Two quick product decisions</span>
-                    {app.questions.map((question, index) => <p key={question}><b>{index + 1}</b>{question}</p>)}
-                    <textarea value={answers} onChange={(event) => setAnswers(event.target.value)} placeholder="Answer naturally, or tell Summon to surprise you..." />
-                    <button className="summon-button" onClick={() => void build()} disabled={busy}>
-                      {busy ? "Creating your app..." : "Build it now"}
-                    </button>
-                  </div>
-                )}
-                {isReady && (
-                  <>
-                    <div className="message summon-message">
-                      <span>Ready now</span>
-                      <strong>{activeSpec?.metadata.tagline}</strong>
-                      <small>Interactive native app • version {app.activeVersion}</small>
-                    </div>
-                    <div className="refine-box">
-                      <input value={refinement} onChange={(event) => setRefinement(event.target.value)} placeholder="Change anything..." onKeyDown={(event) => { if (event.key === "Enter") void refine(); }} />
-                      <button onClick={() => void refine()} disabled={busy || !refinement.trim()}>Transform</button>
-                    </div>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-
-          {app && (
-            <div className="lower-grid">
-              <section className="dna-card">
-                <div className="section-title"><span>Product DNA</span><b>powered by Memoir</b></div>
-                {app.memories.filter((memory) => memory.path.startsWith("preferences.")).length ? app.memories.filter((memory) => memory.path.startsWith("preferences.")).map((memory) => (
-                  <p key={memory.path}><i>✓</i>{memory.content}</p>
-                )) : <p className="muted">Summon is learning what you value.</p>}
-              </section>
-              <section className="timeline-card">
-                <div className="section-title"><span>Creation trace</span><b>live</b></div>
-                {app.events.slice(-6).map((event) => <p key={event.id}><i />{event.message}</p>)}
-                {busy && <p><i className="pulse" />Working through the next transformation</p>}
-              </section>
-            </div>
-          )}
+      {phase === "landing" && (
+        <div className="studio-main">
+          <LandingView
+            prompt={prompt}
+            busy={busy}
+            examples={sessionExamples}
+            onPrompt={setPrompt}
+            onBegin={() => void begin()}
+          />
         </div>
+      )}
 
-        <aside className="preview-panel">
-          <div className="preview-top">
-            <div><span className="live-dot" /> LIVE NATIVE APP</div>
-            <button onClick={() => setShowLimrun((current) => !current)}>{showLimrun ? "Studio preview" : "Limrun iPhone"}</button>
-          </div>
-          <div className="phone-stage">
-            {showLimrun ? <LimrunPhone /> : <PhonePreview appId={app?.id} spec={activeSpec} records={app?.records} onRecords={updateRecords} />}
-          </div>
-          {isReady && (
-            <div className="permanent-card">
-              <div>
-                <span>Permanent source</span>
-                <strong>{app.devin ? "Devin is engineering your standalone app" : "Make this app yours"}</strong>
-                <small>{app.devin?.sessionUrl ? "A real coding agent is writing and testing the source." : "Devin will write, test, and open the pull request."}</small>
-              </div>
-              {app.devin?.sessionUrl
-                ? <a href={app.devin.sessionUrl} target="_blank">Watch Devin ↗</a>
-                : <button onClick={() => void exportWithDevin()}>Start Devin</button>}
-            </div>
-          )}
-          {error && <div className="error-banner">{error}</div>}
-        </aside>
-      </section>
+      {phase === "discovery" && app && (
+        <div className="studio-main">
+          <DiscoveryView
+            prompt={app.prompt}
+            appName={app.name}
+            questions={app.questions}
+            turns={app.discovery?.turns ?? []}
+            progress={interviewProgress}
+            answer={answer}
+            busy={busy}
+            error={error}
+            onAnswer={setAnswer}
+            onContinue={() => void discover()}
+          />
+        </div>
+      )}
+
+      {phase === "summoning" && (
+        <BuildingScreen
+          appName={buildingName}
+          tagline={buildingSummary}
+          error={error}
+          onRetry={() => void retrySummon()}
+          onBack={
+            app?.status === "interviewing" && (app.questions?.length ?? 0) > 0
+              ? backToDiscovery
+              : undefined
+          }
+        />
+      )}
+
+      {phase === "ready" && app && (
+        <div className="studio-main">
+          <ReadyStage
+            appId={app.id}
+            appName={app.name}
+            prompt={app.prompt}
+            spec={activeSpec}
+            records={app.records}
+            activeVersion={app.activeVersion}
+            refinement={refinement}
+            busy={busy}
+            showLimrun={showLimrun}
+            onRefinement={setRefinement}
+            onTransform={() => void refine()}
+            onToggleLimrun={() => setShowLimrun((current) => !current)}
+            onRecords={updateRecords}
+            onExport={() => void exportWithDevin()}
+            devin={app.devin}
+            error={error}
+          />
+        </div>
+      )}
     </main>
   );
 }

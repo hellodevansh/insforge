@@ -1,225 +1,239 @@
-import { appSpecSchema, productBriefSchema, type AppSpec, type ExtractedMemory, type ProductBrief } from "@summon/contracts";
-import { zodToJsonSchema } from "zod-to-json-schema";
+import {
+  formatRequirementsForGeneration,
+  productBriefSchema,
+  type AppSpec,
+  type DiscoveryState,
+  type ExtractedMemory,
+  type ProductBrief,
+  type ProductRequirements
+} from "@summon/contracts";
+import {
+  aiConfigError,
+  generateJSON,
+  generationModel,
+  REFINE_GENERATION_SYSTEM,
+  SUMMON_GENERATION_SYSTEM
+} from "./ai";
+import { createDesignMandate, formatDesignMandate, looksSamey } from "./design-diversity";
+import { looksIncoherent } from "./functional-coherence";
+import { applicationGenerationSchema } from "./generation-schemas";
+import { parseAndRepairSpec } from "./spec-repair";
+import { startDiscovery } from "./discovery";
+import { GENERATION_MEMORY_PREAMBLE } from "./memory-policy";
+import {
+  applyDeterministicTransform,
+  formatRefineDesignLock,
+  fullSpecForRefine,
+  mergeRefinedSpec,
+  parseTransformIntent,
+  transformWasApplied
+} from "./refine-spec";
 
-const gatewayUrl = "https://ai-gateway.vercel.sh/v1/chat/completions";
-
-async function generateWithGateway<T>(name: string, schema: unknown, prompt: string): Promise<T | undefined> {
-  if (!process.env.AI_GATEWAY_API_KEY) return undefined;
-  try {
-    const response = await fetch(gatewayUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.AI_GATEWAY_API_KEY}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: process.env.AI_GATEWAY_MODEL ?? "anthropic/claude-sonnet-4.6",
-        messages: [
-          {
-            role: "system",
-            content: "You are Summon, an exceptional mobile product designer. Return only valid JSON matching the supplied schema. Make bold, useful products."
-          },
-          { role: "user", content: prompt }
-        ],
-        response_format: {
-          type: "json_schema",
-          json_schema: { name, strict: true, schema }
-        }
-      })
-    });
-    if (!response.ok) return undefined;
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content;
-    return content ? JSON.parse(content) as T : undefined;
-  } catch {
-    return undefined;
-  }
+function memoryBlock(memories: ExtractedMemory[]) {
+  if (!memories.length) return "";
+  return `\nCross-app constraints only:\n${memories.map((memory) => `- ${memory.content}`).join("\n")}\n${GENERATION_MEMORY_PREAMBLE}`;
 }
 
-function intentFromPrompt(prompt: string) {
-  return prompt
-    .replace(/^(i want|please)\s+/i, "")
-    .replace(/^(build|make|create)\s+(me\s+)?(an?\s+)?app\s*(that|where|for|to)?\s*/i, "")
-    .replace(/^an?\s+app\s*(that|where|for|to)?\s*/i, "")
-    .trim();
-}
-
-function titleFromPrompt(prompt: string) {
-  const intent = intentFromPrompt(prompt);
-  if (/plant/i.test(intent)) return "Plant Hotline";
-  if (/chore|roommate/i.test(intent)) return "ChoreQuest";
-  if (/meet|network|person/i.test(intent)) return "RoomLink";
-  if (/food|restaurant|eat/i.test(intent)) return "Table";
-  const words = intent
-    .replace(/[^\w\s]/g, "")
-    .trim()
-    .split(/\s+/)
-    .slice(0, 4);
-  return words.map((word) => word[0]?.toUpperCase() + word.slice(1)).join(" ") || "Summoned App";
-}
-
-function truncate(value: string, limit: number) {
-  return value.length <= limit ? value : `${value.slice(0, limit - 1).trim()}…`;
-}
-
+/** @deprecated Use startDiscovery from ./discovery */
 export async function createInterview(prompt: string) {
-  const fallback = [
-    "What should the first magical moment feel like for the person using this?",
-    "Should Summon optimize the first version for personal use or collaboration?"
-  ];
-  const generated = await generateWithGateway<{ questions: string[] }>(
-    "summon_interview",
-    {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        questions: { type: "array", minItems: 1, maxItems: 3, items: { type: "string" } }
-      },
-      required: ["questions"]
-    },
-    `The user wants: "${prompt}". Ask exactly two short, insightful product questions that materially change the application.`
-  );
-  return generated?.questions?.slice(0, 3) ?? fallback;
+  const started = await startDiscovery(prompt);
+  return started.currentQuestions;
 }
 
-function fallbackBrief(prompt: string, answers: string): ProductBrief {
-  const name = titleFromPrompt(prompt);
-  const intent = intentFromPrompt(prompt);
-  const isPlant = /plant/i.test(prompt);
-  const isChore = /chore|roommate/i.test(prompt);
-  const isNetworking = /meet|network|person|room/i.test(prompt);
-  const promise = isPlant
-    ? "Your plants have notes. None of them are polite."
-    : isChore
-      ? "Turn shared chores into multiplayer boss battles."
-      : isNetworking
-        ? "Find the one person in the room you need to meet."
-        : `A focused mobile experience for ${intent.toLowerCase()}.`;
-  const targetUser = isPlant
-    ? "Plant parents who want healthier plants and honest feedback"
-    : isChore
-      ? "Housemates who want chores to feel fair and fun"
-      : isNetworking
-        ? "People who want one meaningful connection, not twenty shallow ones"
-        : "People who need this in the moment";
-  return productBriefSchema.parse({
-    name,
-    oneSentencePromise: truncate(promise, 180),
-    targetUser,
-    primaryWorkflow: ["Open the app", "See the most important state", "Add or complete an item", "Watch the app respond"],
-    visualDirection: /playful|fun|absurd|dramatic/i.test(`${prompt} ${answers}`)
-      ? "Playful, cinematic, high-contrast, and expressive"
-      : "Polished, bold, and immediately understandable",
-    requiredCapabilities: ["Persistent records", "Fast primary action", "Clear progress"],
+type GeneratedApplication = { brief: ProductBrief; spec: AppSpec };
+
+type AttemptFailure = {
+  parseError?: string;
+  incoherent?: string;
+};
+
+function describeFailure(failure: AttemptFailure): string {
+  if (failure.parseError) return failure.parseError;
+  if (failure.incoherent) return failure.incoherent;
+  return "unknown validation error";
+}
+
+function repairBrief(
+  raw: unknown,
+  requirements: ProductRequirements,
+  priorBrief?: ProductBrief
+): ProductBrief | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const brief = raw as Record<string, unknown>;
+  const trim = (value: unknown, max: number) =>
+    typeof value === "string" ? value.trim().slice(0, max) : value;
+
+  const repaired = {
+    ...brief,
+    name: trim(brief.name ?? priorBrief?.name, 40),
+    oneSentencePromise: trim(brief.oneSentencePromise ?? priorBrief?.oneSentencePromise, 180),
+    targetUser: trim(brief.targetUser ?? requirements.targetUser, 120),
+    primaryWorkflow: Array.isArray(brief.primaryWorkflow)
+      ? brief.primaryWorkflow.slice(0, 6).map((step) => trim(step, 120))
+      : requirements.primaryWorkflow,
+    visualDirection: trim(brief.visualDirection ?? priorBrief?.visualDirection, 280),
+    requiredCapabilities: Array.isArray(brief.requiredCapabilities)
+      ? brief.requiredCapabilities.slice(0, 8)
+      : priorBrief?.requiredCapabilities ?? [],
+    mockedCapabilities: Array.isArray(brief.mockedCapabilities)
+      ? brief.mockedCapabilities.slice(0, 5)
+      : priorBrief?.mockedCapabilities ?? []
+  };
+
+  const parsed = productBriefSchema.safeParse(repaired);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function briefFromPrior(priorSpec: AppSpec): ProductBrief {
+  return {
+    name: priorSpec.metadata.name,
+    oneSentencePromise: priorSpec.metadata.tagline,
+    targetUser: "Existing users",
+    primaryWorkflow: ["Use the app"],
+    visualDirection: `${priorSpec.theme.mode} theme, ${priorSpec.theme.radius} radius`,
+    requiredCapabilities: [],
     mockedCapabilities: []
-  });
+  };
 }
 
-function fallbackSpec(brief: ProductBrief, prompt: string, answers: string, memories: ExtractedMemory[]): AppSpec {
-  const dark = /dark|night|dramatic/i.test(`${prompt} ${answers} ${memories.map((m) => m.content).join(" ")}`);
-  const playful = /playful|fun|funny|absurd|dramatic|game/i.test(`${prompt} ${answers} ${memories.map((m) => m.content).join(" ")}`);
-  const noun = /plant/i.test(prompt) ? "complaint" : /chore|task/i.test(prompt) ? "quest" : /meet|network/i.test(prompt) ? "connection" : "moment";
-  const emoji = /plant/i.test(prompt) ? "🌱" : /food|restaurant/i.test(prompt) ? "🍜" : /chore|task/i.test(prompt) ? "⚔️" : /meet|network/i.test(prompt) ? "✨" : "⚡";
-  const name = brief.name.slice(0, 40);
-  const seedItems = /plant/i.test(prompt)
-    ? [
-        { id: "fern", title: "Fern filed a complaint", note: "Three dry days. Zero apologies.", score: 9, done: false },
-        { id: "monstera", title: "Monstera's final warning", note: "That dark corner is not a personality.", score: 7, done: false }
-      ]
-    : [
-        { id: "spark", title: `First ${noun}`, note: brief.primaryWorkflow[0], score: 8, done: false },
-        { id: "signal", title: "Make it visible", note: brief.primaryWorkflow[1], score: 5, done: false }
-      ];
-  return appSpecSchema.parse({
-    version: 1,
-    metadata: {
-      name,
-      tagline: brief.oneSentencePromise.slice(0, 140),
-      emojiIcon: emoji
-    },
-    theme: dark
-      ? { mode: "dark", primary: playful ? "#B8FF6A" : "#7DE2FF", accent: "#FF6BD6", background: "#080A0F", surface: "#151925", text: "#F7F8FF", radius: "round" }
-      : { mode: "light", primary: playful ? "#5B35F5" : "#126BFF", accent: "#FF5C8A", background: "#F3F5FA", surface: "#FFFFFF", text: "#101424", radius: "soft" },
-    collections: [{
-      id: "items",
-      label: `${noun[0].toUpperCase()}${noun.slice(1)}s`,
-      fields: [
-        { id: "title", label: `${noun[0].toUpperCase()}${noun.slice(1)}`, type: "text", placeholder: `Add a ${noun}`, required: true },
-        { id: "note", label: "Details", type: "text", placeholder: "What makes this matter?" },
-        { id: "score", label: "Impact", type: "number", required: true },
-        { id: "done", label: "Complete", type: "boolean" }
-      ]
-    }],
-    navigation: {
-      type: "tabs",
-      initialScreenId: "home",
-      tabs: [
-        { screenId: "home", label: "Now", icon: emoji },
-        { screenId: "create", label: "Create", icon: "＋" },
-        { screenId: "pulse", label: "Pulse", icon: "↗" }
-      ]
-    },
-    screens: [
+async function generateBriefAndSpec(
+  prompt: string,
+  requirements: ProductRequirements,
+  memories: ExtractedMemory[],
+  mandateSeed: string,
+  options: { priorSpec?: AppSpec; mode?: "create" | "refine"; changeRequest?: string } = {}
+) {
+  const configError = aiConfigError();
+  if (configError) throw new Error(configError);
+
+  const isRefine = options.mode === "refine" && options.priorSpec;
+  const priorSpec = options.priorSpec;
+  const changeRequest = options.changeRequest?.trim() ?? "";
+  const intent = isRefine ? parseTransformIntent(changeRequest) : null;
+
+  const mandate = isRefine ? undefined : createDesignMandate(mandateSeed);
+
+  const userPrompt = isRefine && priorSpec
+    ? `# CHANGE REQUEST (apply exactly — this is the only mandatory change)
+${changeRequest}
+
+${formatRefineDesignLock(priorSpec)}
+
+## Current app spec (patch this — do not rebuild)
+${JSON.stringify(fullSpecForRefine(priorSpec))}
+
+## Original product context
+${formatRequirementsForGeneration(prompt, requirements)}${memoryBlock(memories)}
+
+Output brief + full updated spec. Apply the change request above. Keep ids, theme, and working flows unless the user asked otherwise. seedData {}.`
+    : `${formatRequirementsForGeneration(prompt, requirements)}${memoryBlock(memories)}
+
+${formatDesignMandate(mandate!)}
+
+Build brief + spec. primaryWorkflow in brief must match requirements. seedData {}.
+HARD LIMITS: max 4 screens, max 4 collections, max 4 tabs, max 30 components.`;
+
+  let lastFailure: AttemptFailure = {};
+  let lastValid: { brief: ProductBrief; spec: AppSpec } | undefined;
+
+  const schemaHint = JSON.stringify(applicationGenerationSchema);
+  const system = isRefine ? REFINE_GENERATION_SYSTEM : SUMMON_GENERATION_SYSTEM;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const retry = attempt > 0;
+    const retryNote = retry
+      ? `\n\nRETRY ${attempt}: ${describeFailure(lastFailure)}.${
+        isRefine
+          ? " Apply the CHANGE REQUEST. Keep prior screen/collection ids. Add requested fields to collection + form."
+          : " Fix the issue. Use 2–3 screens, 1–2 collections. No {{...}} in copy fields. Home screen must have list/stat/form."
+      }`
+      : "";
+
+    const generated = await generateJSON<GeneratedApplication>(
+      `${userPrompt}${retryNote}`,
+      schemaHint,
+      system,
       {
-        id: "home",
-        title: name,
-        components: [
-          { id: "hero", type: "hero", emoji, title: truncate(brief.oneSentencePromise, 120), body: `Built for ${brief.targetUser}.` },
-          { id: "stat", type: "stat", title: `Active ${noun}s`, value: "{{collections.items.count}}" },
-          { id: "list", type: "recordList", title: "What needs attention", collection: "items", emptyText: `Your first ${noun} is waiting.` }
-        ]
-      },
-      {
-        id: "create",
-        title: `Create a ${noun}`,
-        components: [
-          { id: "context", type: "text", title: "Make something happen", body: answers.slice(0, 260) || "Add what matters and let the app turn it into motion." },
-          { id: "form", type: "form", collection: "items", fields: ["title", "note", "score"], actionId: "createItem" }
-        ]
-      },
-      {
-        id: "pulse",
-        title: "Live pulse",
-        components: [
-          { id: "progress", type: "progress", title: "Momentum", value: 64 },
-          { id: "chart", type: "barChart", title: "Impact building", collection: "items" },
-          { id: "timeline", type: "timeline", title: "Recent activity", collection: "items", emptyText: "Activity will appear here." }
-        ]
+        model: generationModel(retry),
+        maxTokens: retry ? 8192 : isRefine ? 7168 : 6144,
+        timeoutMs: retry ? 90_000 : isRefine ? 70_000 : 55_000
       }
-    ],
-    actions: [
-      { id: "createItem", type: "createRecord", collection: "items", label: `Create ${noun}` },
-      { id: "toggleItem", type: "toggleField", collection: "items", field: "done", label: "Mark complete" }
-    ],
-    seedData: {
-      items: seedItems
-    },
-    demoSteps: [
-      { label: "See the app understand the moment", screenId: "home" },
-      { label: `Create a ${noun}`, screenId: "create", actionId: "createItem" },
-      { label: "Watch the live pulse respond", screenId: "pulse" }
-    ]
-  });
+    );
+
+    if (!generated) {
+      lastFailure = { parseError: "AI returned no valid JSON" };
+      continue;
+    }
+
+    const priorBrief = priorSpec ? briefFromPrior(priorSpec) : undefined;
+    const briefParsed = repairBrief(generated.brief, requirements, priorBrief);
+    const repairedRaw = parseAndRepairSpec(generated.spec);
+    if (!briefParsed || !repairedRaw) {
+      lastFailure = {
+        parseError: !briefParsed
+          ? "brief invalid: schema mismatch after repair"
+          : "spec invalid: could not fit schema after repair"
+      };
+      continue;
+    }
+
+    const repairedSpec = isRefine && priorSpec
+      ? mergeRefinedSpec(priorSpec, repairedRaw, changeRequest)
+      : repairedRaw;
+
+    const incoherent = looksIncoherent(repairedSpec, requirements);
+    const samey = isRefine ? null : looksSamey(repairedSpec);
+    const transformMiss = isRefine && priorSpec && intent
+      ? transformWasApplied(priorSpec, repairedSpec, intent)
+      : null;
+
+    if (!incoherent && !samey && !transformMiss) {
+      return { brief: briefParsed, spec: repairedSpec, mandate };
+    }
+
+    lastFailure = {
+      incoherent: incoherent ?? samey ?? transformMiss ?? undefined
+    };
+    lastValid = { brief: briefParsed, spec: repairedSpec };
+  }
+
+  if (lastValid) return { ...lastValid, mandate };
+
+  if (isRefine && priorSpec && changeRequest) {
+    const deterministic = applyDeterministicTransform(priorSpec, parseTransformIntent(changeRequest));
+    const repaired = parseAndRepairSpec(deterministic);
+    if (repaired && JSON.stringify(repaired) !== JSON.stringify(priorSpec)) {
+      return { brief: briefFromPrior(priorSpec), spec: repaired, mandate };
+    }
+  }
+
+  const failure = describeFailure(lastFailure);
+  if (options.mode === "refine") {
+    throw new Error(
+      `Transform could not apply that change (${failure}). Try a smaller tweak — e.g. "add a notes field" or "make the hero bolder".`
+    );
+  }
+
+  throw new Error(
+    `Summon could not design a coherent app (${failure}). Add a bit more detail about workflow and data.`
+  );
 }
 
-export async function generateApplication(prompt: string, answers: string, memories: ExtractedMemory[]) {
-  const memoryText = memories.map((memory) => `- ${memory.content}`).join("\n");
-  const generatedBrief = await generateWithGateway<ProductBrief>(
-    "summon_product_brief",
-    zodToJsonSchema(productBriefSchema, { target: "openApi3" }),
-    `Create a concise product brief.\nRequest: ${prompt}\nAnswers: ${answers}\nKnown preferences:\n${memoryText || "- none"}`
-  );
-  const brief = productBriefSchema.safeParse(generatedBrief).success
-    ? productBriefSchema.parse(generatedBrief)
-    : fallbackBrief(prompt, answers);
-
-  const generatedSpec = await generateWithGateway<AppSpec>(
-    "summon_app_spec",
-    zodToJsonSchema(appSpecSchema, { target: "openApi3" }),
-    `Create an AppSpec for this product brief: ${JSON.stringify(brief)}.
-Only use supported components and actions from the JSON schema. Make it visually memorable, genuinely useful, and immediately understandable.
-Known preferences:\n${memoryText || "- none"}`
-  );
-  const parsed = appSpecSchema.safeParse(generatedSpec);
-  return { brief, spec: parsed.success ? parsed.data : fallbackSpec(brief, prompt, answers, memories) };
+export async function generateApplication(
+  prompt: string,
+  requirements: ProductRequirements,
+  memories: ExtractedMemory[],
+  options: { priorSpec?: AppSpec; mode?: "create" | "refine"; changeRequest?: string } = {}
+) {
+  const seed = options.mode === "refine"
+    ? `refine|${options.changeRequest ?? ""}|${options.priorSpec?.metadata.name ?? ""}`
+    : `${prompt}|${JSON.stringify(requirements)}|${Date.now()}`;
+  const { brief, spec } = await generateBriefAndSpec(prompt, requirements, memories, seed, options);
+  return { brief, spec };
 }
+
+export function looksGeneric(spec: AppSpec): boolean {
+  return looksSamey(spec) !== null;
+}
+
+export type { DiscoveryState };

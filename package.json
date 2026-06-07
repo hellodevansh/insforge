@@ -16,7 +16,8 @@
     "build": "npm run build -w @summon/studio",
     "typecheck": "npm run typecheck -w @summon/contracts && npm run typecheck -w @summon/studio && npm run typecheck -w @summon/runtime",
     "test": "npm run test -w @summon/contracts",
-    "memoir:init": "mkdir -p .summon && \"$HOME/.local/bin/memoir\" new .summon/memoir"
+    "memoir:init": "mkdir -p .summon && \"$HOME/.local/bin/memoir\" new .summon/memoir",
+    "memoir:reset": "rm -rf .summon/memoir && npm run memoir:init && curl -s -X DELETE http://localhost:3000/api/memoir || node -e \"const fs=require('fs');const p='.summon/state.json';if(!fs.existsSync(p))process.exit(0);const s=JSON.parse(fs.readFileSync(p,'utf8'));s.globalMemories=[];for(const a of s.apps||[])a.memories=[];fs.writeFileSync(p,JSON.stringify(s,null,2));\""
   },
   "engines": {
     "node": ">=20"

@@ -8,7 +8,7 @@ export const productBriefSchema = z.object({
   oneSentencePromise: z.string().min(1).max(180),
   targetUser: z.string().min(1).max(120),
   primaryWorkflow: z.array(z.string()).min(1).max(6),
-  visualDirection: z.string().min(1).max(160),
+  visualDirection: z.string().min(1).max(280),
   requiredCapabilities: z.array(z.string()).max(8),
   mockedCapabilities: z.array(z.string()).max(5)
 });
@@ -212,3 +212,46 @@ export const fixtureSpecs: Record<string, AppSpec> = {
     ]
   })
 };
+
+export {
+  discoveryAnswerText,
+  formatRequirementsForGeneration,
+  productRequirementsSchema,
+  type DiscoveryState,
+  type InterviewTurn,
+  type ProductRequirements
+} from "./discovery";
+
+export {
+  hasAnyBinding,
+  hasInvalidBindings,
+  hasUnsupportedCopyBinding,
+  isValidStatBinding,
+  resolveBindingValue,
+  resolveBindings,
+  sanitizeCopyField,
+  sanitizeSpecCopy,
+  type BindingRecord
+} from "./bindings";
+
+export {
+  applyRecordAction,
+  isClientSideAction,
+  resolveRecordTapAction,
+  resolveScreen,
+  resolveScreenId,
+  sanitizeRecordPayload,
+  type AppRecord as RuntimeAppRecord
+} from "./action-runtime";
+
+export {
+  canNavigateBack,
+  listScreenForCollection,
+  nextNavigationStack,
+  popNavigationStack,
+  resolveBackTarget,
+  screenIsReachableViaTabs,
+  screensNeedingBackButton,
+  stackAfterCreateRecord,
+  tabScreenIds
+} from "./navigation-runtime";

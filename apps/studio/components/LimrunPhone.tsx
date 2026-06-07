@@ -13,7 +13,12 @@ export function LimrunPhone() {
       .then(setSession)
       .catch(() => setSession({ mode: "demo" }));
   }, []);
-  if (!session || session.mode !== "live" || !session.webrtcUrl || !session.token) return null;
+  if (!session) {
+    return <div className="limrun-placeholder">Connecting to Limrun iPhone…</div>;
+  }
+  if (session.mode !== "live" || !session.webrtcUrl || !session.token) {
+    return <div className="limrun-placeholder">Add LIM_API_KEY and a public Studio URL to use the live iPhone.</div>;
+  }
   return (
     <div className="limrun-live">
       <RemoteControl url={session.webrtcUrl} token={session.token} openUrl={session.openUrl} />

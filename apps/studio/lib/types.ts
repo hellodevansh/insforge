@@ -29,6 +29,7 @@ export type SummonApp = {
   name: string;
   status: "interviewing" | "building" | "ready" | "error";
   questions: string[];
+  discovery?: import("@summon/contracts").DiscoveryState;
   brief?: ProductBrief;
   activeVersion: number;
   versions: Array<{ version: number; spec: AppSpec; changeRequest?: string }>;

@@ -20,3 +20,23 @@ Key patterns:
 - Reference users with `auth.users(id)`; use `auth.uid()` in RLS policies.
 - For storage uploads, persist both the returned `url` and `key`.
 <!-- INSFORGE:END -->
+
+## Summon app generation
+
+When generating or reviewing AppSpec, product briefs, or mobile UI, read skills in this order:
+
+| Skill | Path | Role |
+|-------|------|------|
+| **summon-fluid-app-design** | `.cursor/skills/summon-fluid-app-design/` | Bespoke apps, empty start, no templates |
+| **frontend-design** | `.agents/skills/frontend-design/` | Bold aesthetics, anti–AI-slop (509K+ installs) |
+| **ui-ux-pro-max** | `.agents/skills/ui-ux-pro-max/` | 50+ styles, palettes, UX guidelines (202K+ installs) |
+| **web-design-guidelines** | `.agents/skills/web-design-guidelines/` | Vercel a11y/UX audit rules (370K+ installs) |
+| **effective-ui-design** | `.agents/skills/effective-ui-design/` | WCAG, 8pt grid, typography, contrast |
+| **mobile-design** | `.agents/skills/mobile-design/` | Touch-first, thumb zone, platform patterns |
+
+- Cursor rule: `.cursor/rules/ui-design.mdc` (auto-applies on UI file edits)
+- Synthesized generation rules: `apps/studio/lib/design-synthesis.ts` → injected via `ai.ts` / `generator.ts`
+- Per-build variety: `apps/studio/lib/design-diversity.ts`
+
+Install more skills: `npx skills find <query>` then `npx skills add owner/repo@skill -y`
+

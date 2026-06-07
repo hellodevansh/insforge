@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { startDevinExport } from "@/lib/devin";
-import { getApp, updateApp } from "@/lib/store";
+import { addEvent, getApp, updateApp } from "@/lib/store";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -15,12 +15,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     );
     const updated = await updateApp(id, (target) => {
       target.devin = {
-        sessionId: session.session_id ?? session.sessionId,
-        sessionUrl: session.url ?? session.sessionUrl,
-        status: session.status ?? "running",
-        structuredOutput: session.structured_output ?? session.structuredOutput
+        sessionId: session.sessionId,
+        sessionUrl: session.sessionUrl,
+        status: session.status,
+        pullRequestUrl: session.pullRequestUrl,
+        structuredOutput: session.structuredOutput
       };
     });
+    await addEvent(id, "export", "Devin started permanent source generation");
     return NextResponse.json(updated.devin);
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to start Devin" }, { status: 502 });

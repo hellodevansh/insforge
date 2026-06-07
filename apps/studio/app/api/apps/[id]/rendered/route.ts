@@ -21,12 +21,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     void startDevinExport(id, `${origin}/api/live/${app.sessionKey}`, app.memories.map((memory) => memory.content))
       .then((session) => updateApp(id, (target) => {
         target.devin = {
-          sessionId: session.session_id ?? session.sessionId,
-          sessionUrl: session.url ?? session.sessionUrl,
-          status: session.status ?? "running",
-          structuredOutput: session.structured_output ?? session.structuredOutput
+          sessionId: session.sessionId,
+          sessionUrl: session.sessionUrl,
+          status: session.status,
+          pullRequestUrl: session.pullRequestUrl,
+          structuredOutput: session.structuredOutput
         };
       }))
+      .then(() => addEvent(id, "export", "Devin started permanent source generation"))
       .catch(() => undefined);
   }
   return NextResponse.json({ ok: true });

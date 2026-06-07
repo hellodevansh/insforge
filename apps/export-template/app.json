@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Summon Export",
+    "slug": "summon-export",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "platforms": ["ios", "android"],
+    "ios": { "bundleIdentifier": "ai.summon.export" },
+    "android": { "package": "ai.summon.export" }
+  }
+}

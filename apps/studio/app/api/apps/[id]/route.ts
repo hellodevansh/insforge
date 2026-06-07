@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { getApp } from "@/lib/store";
+import { getApp, getGlobalMemories } from "@/lib/store";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(_: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const app = await getApp(id);
-  return app
-    ? NextResponse.json(app)
-    : NextResponse.json({ error: "App not found" }, { status: 404 });
+  if (!app) return NextResponse.json({ error: "App not found" }, { status: 404 });
+  const globalMemories = await getGlobalMemories();
+  return NextResponse.json({ ...app, globalMemories });
 }

@@ -1,7 +1,10 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { AppAction, AppSpec, ExtractedMemory, ProductBrief } from "@summon/contracts";
+import { applyRecordAction } from "@summon/contracts";
+import type { DiscoveryState } from "@summon/contracts";
 import { enqueueStateMirror } from "./insforge";
+import { isEssentialGlobalMemory } from "./memory-policy";
 import type { StoreState, SummonApp } from "./types";
 
 const statePath = process.env.SUMMON_DATA_FILE
@@ -31,16 +34,17 @@ async function writeState(state: StoreState) {
   void enqueueStateMirror(state);
 }
 
-export async function createApp(prompt: string, questions: string[]) {
+export async function createApp(prompt: string, discovery: DiscoveryState) {
   const state = await readState();
   const now = new Date().toISOString();
   const app: SummonApp = {
     id: crypto.randomUUID(),
     sessionKey: "stage",
     prompt,
-    name: "Untitled idea",
+    name: discovery.summary?.slice(0, 40) ?? discovery.requirements?.coreJob.slice(0, 40) ?? "Untitled idea",
     status: "interviewing",
-    questions,
+    questions: discovery.currentQuestions,
+    discovery,
     activeVersion: 0,
     versions: [],
     records: [],
@@ -95,15 +99,7 @@ export async function publishSpec(id: string, brief: ProductBrief, spec: AppSpec
     app.status = "ready";
     app.activeVersion = nextVersion;
     app.versions.push({ version: nextVersion, spec, changeRequest });
-    if (nextVersion === 1) {
-      app.records = Object.entries(spec.seedData).flatMap(([collection, records]) =>
-        records.map((data) => ({
-          id: String(data.id ?? crypto.randomUUID()),
-          collection,
-          data: { ...data }
-        }))
-      );
-    }
+    if (nextVersion === 1) app.records = [];
   });
 }
 
@@ -124,42 +120,37 @@ export async function addMemories(id: string, memories: ExtractedMemory[]) {
       }
     };
     apply(app.memories);
-    if (memory.path.startsWith("preferences.")) apply(state.globalMemories);
+    if (isEssentialGlobalMemory(memory.path)) apply(state.globalMemories);
   }
   await writeState(state);
   return { appMemories: app.memories, globalMemories: state.globalMemories };
 }
 
 export async function getGlobalMemories() {
-  return (await readState()).globalMemories;
+  const state = await readState();
+  const pruned = state.globalMemories.filter((memory) => isEssentialGlobalMemory(memory.path));
+  if (pruned.length !== state.globalMemories.length) {
+    state.globalMemories = pruned;
+    await writeState(state);
+  }
+  return pruned;
 }
 
 export async function runAction(id: string, action: AppAction, payload: Record<string, unknown> = {}) {
   return updateApp(id, (app) => {
-    if (!action.collection) return;
-    if (action.type === "createRecord") {
-      app.records.push({
-        id: crypto.randomUUID(),
-        collection: action.collection,
-        data: { ...payload }
-      });
-      return;
-    }
-    const recordId = String(payload.recordId ?? "");
-    const record = app.records.find((item) => item.id === recordId && item.collection === action.collection);
-    if (!record) return;
-    if (action.type === "deleteRecord") {
-      app.records = app.records.filter((item) => item !== record);
-    } else if (action.type === "toggleField" && action.field) {
-      record.data[action.field] = !record.data[action.field];
-    } else if (action.type === "incrementField" && action.field) {
-      record.data[action.field] = Number(record.data[action.field] ?? 0) + Number(action.value ?? 1);
-    } else if (action.type === "updateRecord") {
-      record.data = { ...record.data, ...payload };
-    }
+    const spec = app.versions.find((version) => version.version === app.activeVersion)?.spec;
+    app.records = applyRecordAction(app.records, action, payload, spec);
   });
 }
 
 export async function resetDemo() {
   await writeState(structuredClone(emptyState));
+}
+
+export async function clearProductDna() {
+  const state = await readState();
+  state.globalMemories = [];
+  for (const app of state.apps) app.memories = [];
+  await writeState(state);
+  return state;
 }
